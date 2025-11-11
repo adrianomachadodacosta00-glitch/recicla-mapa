@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mapa - Pontos de Recicláveis (Vila Mariana)</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+  <style>
+    :root{--primary:#2b7a78;--accent:#17252a;--muted:#f1f7f6}
+    body{margin:0;font-family:Inter,Arial,Helvetica,sans-serif;color:#072227}
+    #app{display:flex;min-height:100vh}
+    #map{flex:1; height:100vh}
+    #sidebar{
+      width:360px; background:white; box-shadow: 0 0 12px rgba(0,0,0,.12);
+      padding:18px; box-sizing:border-box; overflow:auto;
+    }
+    h1{font-size:18px;margin:0 0 12px;color:var(--primary)}
+    label{display:block;margin-top:8px;font-size:13px}
+    input[type="text"], input[type="email"], input[type="tel"], select, textarea {
+      width:100%; padding:8px; margin-top:6px; box-sizing:border-box; border-radius:6px; border:1px solid #dfe7e6;
+    }
+    textarea{min-height:60px; resize:vertical}
+    button{background:var(--primary); color:white; border:none; padding:9px 12px; border-radius:8px; cursor:pointer; margin-top:10px}
+    button.secondary{background:#9bb4b2}
+    .section{margin-bottom:18px}
+    .companies-list{margin-top:8px}
+    .company-item{padding:8px;border-radius:6px;background:#f7fbfb;margin-bottom:8px}
+    .small{font-size:13px;color:#556}
+    .toast{position:fixed;right:18px;bottom:18px;background:#2b7a78;color:white;padding:10px 14px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);display:none}
+    .muted{color:#567; font-size:13px}
+    .top-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+    .link{background:transparent;border:0;color:var(--primary);cursor:pointer;padding:0}
+    footer{font-size:12px;color:#556;margin-top:14px}
+    .simbox{background:#eef8f7;padding:8px;border-radius:6px;margin-top:8px;font-size:13px}
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="sidebar">
+      <h1>Pontos de Recicláveis — Vila Mariana (Demo)</h1>
+      <div class="section">
+        <div class="small">Clique no mapa para registrar um ponto de acúmulo. Os pontos são salvos localmente no navegador.</div>
+      </div>
+
+      <div class="section">
+        <strong>Registrar empresa (reciclagem)</strong>
+        <label>Nome</label><input id="comp_name" type="text" placeholder="Ex.: Recicladora ABC">
+        <label>E-mail</label><input id="comp_email" type="email" placeholder="contato@recicladora.com">
+        <label>Telefone</label><input id="comp_phone" type="tel" placeholder="(16) 9xxxx-xxxx">
+        <button id="btn_add_company">Adicionar empresa</button>
+
+        <div class="companies-list" id="companies"></div>
+      </div>
+
+      <div class="section">
+        <strong>Dados do projeto (demo)</strong>
+        <div class="simbox">
+          <div class="muted">Pontos salvos: <span id="countPoints">0</span></div>
+          <div class="muted">Empresas cadastradas: <span id="countCompanies">0</span></div>
+        </div>
+        <div class="top-actions">
+          <button id="btn_export" class="secondary">Exportar JSON</button>
+          <button id="btn_import" class="secondary">Importar JSON</button>
+          <input id="file_import" type="file" accept=".json" style="display:none">
+        </div>
+      </div>
+
+      <div class="section">
+        <strong>Como funciona (apresentação)</strong>
+        <ol style="padding-left:18px">
+          <li>Clique no mapa para abrir o formulário;</li>
+          <li>Preencha título, descrição e tipo de material;</li>
+          <li>Ao salvar, o ponto aparece no mapa e o site simula o envio de notificações às empresas cadastradas.</li>
+        </ol>
+      </div>
+
+      <footer>
+        <div class="muted">Demo sem backend — ideal para apresentação da ideia. Para produção, integrar Firebase e serviço de SMS/E-mail.</div>
+      </footer>
+    </div>
+
+    <div id="map"></div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <!-- Modal Form (hidden) -->
+  <div id="modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.4);align-items:center;justify-content:center">
+    <div style="background:white;padding:14px;border-radius:8px;max-width:520px;margin:auto">
+      <h3 style="margin:0 0 8px">Registrar ponto de coleta</h3>
+      <div class="small" id="modal_coords"></div>
+      <label>Título</label><input id="pt_title" type="text" placeholder="Ex.: Pilha de papel na esquina">
+      <label>Descrição</label><textarea id="pt_desc" placeholder="Ex.: sacos com papel e plástico"></textarea>
+      <label>Tipo de material</label>
+      <select id="pt_type">
+        <option>Plástico</option><option>Papel</option><option>Metal</option><option>Vidro</option><option>Outros</option>
+      </select>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button id="btn_save_point">Salvar ponto</button>
+        <button id="btn_cancel_point" class="secondary">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <script>
+    // --- Config ---
+    const defaultCenter = [-21.1775, -47.8103]; // Ribeirão Preto (aprox.)
+    const defaultZoom = 15;
+    const LS_POINTS = 'vila_mariana_points_v1';
+    const LS_COMPANIES = 'vila_mariana_companies_v1';
+
+    // --- Map init ---
+    const map = L.map('map').setView(defaultCenter, defaultZoom);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    // Layer group for points
+    const markersLayer = L.layerGroup().addTo(map);
+
+    // --- Utilities for storage ---
+    function loadPoints(){ try { return JSON.parse(localStorage.getItem(LS_POINTS) || '[]') } catch(e){ return [] } }
+    function savePoints(points){ localStorage.setItem(LS_POINTS, JSON.stringify(points)) }
+    function loadCompanies(){ try { return JSON.parse(localStorage.getItem(LS_COMPANIES) || '[]') } catch(e){ return [] } }
+    function saveCompanies(list){ localStorage.setItem(LS_COMPANIES, JSON.stringify(list)) }
+
+    // --- UI elements ---
+    const modal = document.getElementById('modal');
+    const modalCoords = document.getElementById('modal_coords');
+    const pt_title = document.getElementById('pt_title');
+    const pt_desc = document.getElementById('pt_desc');
+    const pt_type = document.getElementById('pt_type');
+    const btn_save_point = document.getElementById('btn_save_point');
+    const btn_cancel_point = document.getElementById('btn_cancel_point');
+    const toast = document.getElementById('toast');
+
+    // Companies UI
+    const companiesDiv = document.getElementById('companies');
+    const comp_name = document.getElementById('comp_name');
+    const comp_email = document.getElementById('comp_email');
+    const comp_phone = document.getElementById('comp_phone');
+    const btn_add_company = document.getElementById('btn_add_company');
+
+    // Counts
+    const countPoints = document.getElementById('countPoints');
+    const countCompanies = document.getElementById('countCompanies');
+
+    // Export/Import
+    const btn_export = document.getElementById('btn_export');
+    const btn_import = document.getElementById('btn_import');
+    const file_import = document.getElementById('file_import');
+
+    // --- State ---
+    let lastClickLatLng = null;
+
+    // --- Helpers ---
+    function showToast(msg, t=2800){
+      toast.textContent = msg;
+      toast.style.display = 'block';
+      setTimeout(()=>toast.style.display='none', t);
+    }
+
+    function renderCompanies(){
+      const list = loadCompanies();
+      companiesDiv.innerHTML = '';
+      list.forEach((c, idx) => {
+        const d = document.createElement('div');
+        d.className = 'company-item';
+        d.innerHTML = `<strong>${c.name}</strong><div class="small">${c.email || ''} ${c.phone ? '• ' + c.phone : ''}</div>
+          <div style="margin-top:6px"><button class="link" onclick="removeCompany(${idx})">Remover</button></div>`;
+        companiesDiv.appendChild(d);
+      });
+      countCompanies.textContent = list.length;
+    }
+
+    window.removeCompany = function(i){
+      const list = loadCompanies();
+      list.splice(i,1);
+      saveCompanies(list);
+      renderCompanies();
+      showToast('Empresa removida');
+    }
+
+    function renderPoints(){
+      markersLayer.clearLayers();
+      const points = loadPoints();
+      points.forEach(p => {
+        const mk = L.marker([p.lat,p.lng]).addTo(markersLayer);
+        mk.bindPopup(`<strong>${p.title}</strong><div class="small">${p.type} • ${p.date}</div><div style="margin-top:6px">${p.description || ''}</div>`);
+      });
+      countPoints.textContent = points.length;
+    }
+
+    // --- Map click handler to open modal ---
+    map.on('click', function(e){
+      lastClickLatLng = e.latlng;
+      modalCoords.textContent = `Local: ${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+      pt_title.value = '';
+      pt_desc.value = '';
+      pt_type.value = 'Plástico';
+      modal.style.display = 'flex';
+    });
+
+    btn_cancel_point.addEventListener('click', ()=>{
+      modal.style.display = 'none';
+    });
+
+    // --- Save new point ---
+    btn_save_point.addEventListener('click', ()=>{
+      const title = pt_title.value.trim() || 'Ponto sem título';
+      const desc = pt_desc.value.trim();
+      const type = pt_type.value;
+      if(!lastClickLatLng) return;
+      const points = loadPoints();
+      const newPoint = {
+        id: Date.now(),
+        title, description: desc, type,
+        lat: lastClickLatLng.lat, lng: lastClickLatLng.lng,
+        date: new Date().toLocaleString()
+      };
+      points.push(newPoint);
+      savePoints(points);
+      renderPoints();
+      modal.style.display = 'none';
+      simulateNotifications(newPoint);
+      showToast('Ponto registrado (simulação)');
+    });
+
+    // --- Companies management ---
+    btn_add_company.addEventListener('click', ()=>{
+      const name = comp_name.value.trim();
+      const email = comp_email.value.trim();
+      const phone = comp_phone.value.trim();
+      if(!name){ showToast('Informe o nome da empresa'); return; }
+      const list = loadCompanies();
+      list.push({name, email, phone});
+      saveCompanies(list);
+      comp_name.value = comp_email.value = comp_phone.value = '';
+      renderCompanies();
+      showToast('Empresa adicionada (simulação)');
+    });
+
+    // --- Notification simulation ---
+    function simulateNotifications(point){
+      const companies = loadCompanies();
+      if(companies.length === 0){
+        console.log('[SIM] Nenhuma empresa cadastrada para notificar.');
+        return;
+      }
+      companies.forEach(c => {
+        // Simulação: log e toast curto (na vida real usar API de SMS/email)
+        const msg = `Notificação para ${c.name}: Ponto "${point.title}" em ${point.lat.toFixed(5)},${point.lng.toFixed(5)} - ${point.type}`;
+        console.log(msg, c);
+        // Additional small toast for first two
+        showToast(`Simulando aviso a ${c.name}`, 1400);
+      });
+    }
+
+    // --- Export / Import ---
+    btn_export.addEventListener('click', ()=>{
+      const payload = {
+        points: loadPoints(),
+        companies: loadCompanies(),
+        meta: { exportedAt: new Date().toISOString() }
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'vila_mariana_data.json'; a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    btn_import.addEventListener('click', ()=> file_import.click());
+    file_import.addEventListener('change', (ev)=>{
+      const f = ev.target.files[0];
+      if(!f) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          const obj = JSON.parse(e.target.result);
+          if(obj.points) { savePoints(obj.points) }
+          if(obj.companies) { saveCompanies(obj.companies) }
+          renderPoints(); renderCompanies();
+          showToast('Importação concluída');
+        } catch(err){
+          alert('Arquivo inválido');
+        }
+      };
+      reader.readAsText(f);
+    });
+
+    // Initial render
+    renderCompanies(); renderPoints();
+
+    // Load sample demo companies (only if empty) — comment out if prefer clean
+    (function seed(){
+      if(loadCompanies().length===0){
+        saveCompanies([
+          {name:'Recicladora Demo', email:'contato@recicla.demo', phone:'(16) 9xxxx-xxxx'},
+          {name:'Cooperativa Exemplo', email:'coop@exemplo.org', phone:'(16) 9yyyy-yyyy'}
+        ]);
+        renderCompanies();
+      }
+    })();
+
+  </script>
+</body>
+</html>
